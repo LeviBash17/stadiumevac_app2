@@ -5,12 +5,18 @@ from tkinter import ttk, messagebox, filedialog
 import math
 import time
 import json
+import os
 
 from evacuation import EvacuationSimulation, Layout, Exit, Rect, Wall
 from scenarios import (
     ScenarioError,
     build_scenario,
     validate_scenario,
+)
+from comparison import (
+    absolute_difference,
+    longer_label,
+    run_saved_scenario,
 )
 
 
@@ -135,6 +141,11 @@ class StadiumEvacuationApp:
         ttk.Button(actions, text="Open Scenario", command=self.open_scenario).grid(
             row=3, column=1, padx=2, pady=2, sticky="ew"
         )
+        ttk.Button(
+            actions,
+            text="Compare Two Scenarios",
+            command=self.compare_scenarios,
+        ).grid(row=4, column=0, columnspan=2, padx=2, pady=2, sticky="ew")
 
         live = ttk.LabelFrame(controls, text="Live simulation")
         live.grid(row=10, column=0, columnspan=2, sticky="ew", pady=8)
@@ -341,16 +352,8 @@ class StadiumEvacuationApp:
         if not path:
             return
         try:
-            with open(path, "r", encoding="utf-8") as scenario_file:
-                data = json.load(scenario_file)
-            scenario = validate_scenario(data)
-        except json.JSONDecodeError as error:
-            messagebox.showerror(
-                "Invalid scenario",
-                f"Could not read scenario JSON: {error}",
-            )
-            return
-        except (OSError, ScenarioError) as error:
+            scenario = self._load_scenario_file(path)
+        except (json.JSONDecodeError, OSError, ScenarioError) as error:
             messagebox.showerror("Invalid scenario", str(error))
             return
 
@@ -401,6 +404,181 @@ class StadiumEvacuationApp:
         self.time90_label.configure(text="90% evacuation: Not available")
         self.status_label.configure(text=f"Status: Scenario opened: {path}")
         self.redraw_all()
+
+    def _load_scenario_file(self, path: str):
+        with open(path, "r", encoding="utf-8") as scenario_file:
+            data = json.load(scenario_file)
+        return validate_scenario(data)
+
+    def _load_comparison_file(self, title: str):
+        path = filedialog.askopenfilename(
+            title=title,
+            filetypes=(("Scenario JSON", "*.json"), ("All files", "*.*")),
+        )
+        if not path:
+            return None
+        try:
+            with open(path, "r", encoding="utf-8") as scenario_file:
+                data = json.load(scenario_file)
+            validate_scenario(data)
+        except json.JSONDecodeError as error:
+            messagebox.showerror("Invalid scenario", f"Could not read JSON: {error}")
+            return None
+        except (OSError, ScenarioError) as error:
+            messagebox.showerror("Invalid scenario", str(error))
+            return None
+        return path, data
+
+    def compare_scenarios(self) -> None:
+        first = self._load_comparison_file("Select Scenario One")
+        if first is None:
+            return
+        second = self._load_comparison_file("Select Scenario Two")
+        if second is None:
+            return
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Compare Two Scenarios")
+        dialog.geometry("620x360")
+        dialog.transient(self.root)
+
+        seed_var = tk.StringVar(value="")
+        shared_var = tk.BooleanVar(value=False)
+        controls = ttk.Frame(dialog, padding=10)
+        controls.pack(fill=tk.X)
+        ttk.Checkbutton(
+            controls,
+            text="Use one shared random seed for both scenarios",
+            variable=shared_var,
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(controls, text="Shared seed (seed ID)").grid(
+            row=1, column=0, sticky="w", pady=4
+        )
+        seed_entry = ttk.Entry(
+            controls,
+            textvariable=seed_var,
+            width=14,
+            state="disabled",
+        )
+        seed_entry.grid(row=1, column=1, sticky="w", pady=4)
+
+        def toggle_seed_entry() -> None:
+            seed_entry.configure(
+                state="normal" if shared_var.get() else "disabled"
+            )
+            if not shared_var.get():
+                seed_var.set("")
+
+        shared_var.trace_add("write", lambda *_args: toggle_seed_entry())
+
+        results_frame = ttk.Frame(dialog, padding=10)
+        results_frame.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(
+            results_frame,
+            text="Select shared-seed mode if you want the same random starting positions.",
+            wraplength=580,
+        ).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 8))
+
+        def run_comparison() -> None:
+            shared_seed = None
+            if shared_var.get():
+                try:
+                    shared_seed_float = float(seed_var.get())
+                    if (
+                        not math.isfinite(shared_seed_float)
+                        or not shared_seed_float.is_integer()
+                    ):
+                        raise ValueError
+                    shared_seed = int(shared_seed_float)
+                except ValueError:
+                    messagebox.showerror(
+                        "Invalid shared seed",
+                        "Shared seed (seed ID) must be an integer",
+                        parent=dialog,
+                    )
+                    return
+
+            first_path, first_data = first
+            second_path, second_data = second
+            first_label = os.path.splitext(os.path.basename(first_path))[0]
+            second_label = os.path.splitext(os.path.basename(second_path))[0]
+            first_run = run_saved_scenario(
+                first_data,
+                first_label,
+                shared_seed,
+            )
+            second_run = run_saved_scenario(
+                second_data,
+                second_label,
+                shared_seed,
+            )
+
+            for widget in results_frame.grid_slaves():
+                if int(widget.grid_info()["row"]) > 0:
+                    widget.destroy()
+
+            headers = ("Metric", first_label, second_label, "Difference")
+            for column, header in enumerate(headers):
+                ttk.Label(
+                    results_frame,
+                    text=header,
+                    font=("TkDefaultFont", 9, "bold"),
+                    wraplength=150,
+                ).grid(row=1, column=column, padx=4, pady=3, sticky="w")
+
+            metrics = (
+                ("Total (seconds)", first_run.total_time, second_run.total_time),
+                ("50% evacuation (seconds)", first_run.time_50, second_run.time_50),
+                ("90% evacuation (seconds)", first_run.time_90, second_run.time_90),
+            )
+            for row, (metric, first_value, second_value) in enumerate(metrics, start=2):
+                first_text = "Not available" if first_value is None else f"{first_value:.2f} s"
+                second_text = "Not available" if second_value is None else f"{second_value:.2f} s"
+                difference = absolute_difference(first_value, second_value)
+                difference_text = (
+                    "Not available"
+                    if difference is None
+                    else f"{difference:.2f} s"
+                )
+                ttk.Label(results_frame, text=metric).grid(
+                    row=row, column=0, padx=4, pady=3, sticky="w"
+                )
+                ttk.Label(results_frame, text=first_text).grid(
+                    row=row, column=1, padx=4, pady=3, sticky="w"
+                )
+                ttk.Label(results_frame, text=second_text).grid(
+                    row=row, column=2, padx=4, pady=3, sticky="w"
+                )
+                ttk.Label(results_frame, text=difference_text).grid(
+                    row=row, column=3, padx=4, pady=3, sticky="w"
+                )
+
+            row = 6
+            seed_text = (
+                f"Shared seed: {shared_seed}"
+                if shared_seed is not None
+                else f"Seeds: {first_label}={first_run.seed} seed ID, "
+                     f"{second_label}={second_run.seed} seed ID"
+            )
+            ttk.Label(results_frame, text=seed_text, wraplength=580).grid(
+                row=row, column=0, columnspan=4, sticky="w", padx=4, pady=(8, 2)
+            )
+            ttk.Label(
+                results_frame,
+                text=f"Unreachable people: "
+                     f"{first_label}={first_run.unreachable_count} people, "
+                     f"{second_label}={second_run.unreachable_count} people",
+            ).grid(row=row + 1, column=0, columnspan=4, sticky="w", padx=4, pady=2)
+            ttk.Label(
+                results_frame,
+                text=f"Longer total: {longer_label(first_run, second_run)}",
+            ).grid(row=row + 2, column=0, columnspan=4, sticky="w", padx=4, pady=2)
+
+        ttk.Button(
+            controls,
+            text="Run Comparison",
+            command=run_comparison,
+        ).grid(row=1, column=2, sticky="e", padx=8)
 
     def _range_float(
         self,
