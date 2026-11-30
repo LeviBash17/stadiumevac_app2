@@ -1,6 +1,10 @@
 import unittest
+import tempfile
+import json
+import os
 
 from evacuation import EvacuationSimulation, Exit, Layout
+from scenarios import ScenarioError, build_scenario, validate_scenario
 
 
 class EvacuationValidationTests(unittest.TestCase):
@@ -91,6 +95,69 @@ class EvacuationValidationTests(unittest.TestCase):
         self.assertIsNone(result.total_time)
         self.assertIsNone(result.time_50)
         self.assertIsNone(result.time_90)
+
+
+class ScenarioValidationTests(unittest.TestCase):
+    def test_save_open_round_trip_values(self):
+        scenario = build_scenario(
+            120,
+            80,
+            500,
+            (0, 0, 120, 80),
+            6,
+            4,
+            "1x",
+            42,
+            [(10, 10, 30, 10)],
+            [(20, 20, 40, 24)],
+            [Exit(57, 80, 63, 80)],
+        )
+
+        validated = validate_scenario(scenario)
+
+        self.assertEqual(validated["room"]["width_ft"], 120)
+        self.assertEqual(validated["room"]["height_ft"], 80)
+        self.assertEqual(validated["crowd"]["size_people"], 500)
+        self.assertEqual(validated["crowd"]["starting_area"]["x2_ft"], 120)
+        self.assertEqual(validated["exit_width_ft"], 6)
+        self.assertEqual(validated["walking_speed_ft_s"], 4)
+        self.assertEqual(validated["animation_speed"], "1x")
+        self.assertEqual(validated["random_seed"], 42)
+        self.assertEqual(len(validated["walls"]), 1)
+        self.assertEqual(len(validated["obstacles"]), 1)
+        self.assertEqual(len(validated["exits"]), 1)
+
+    def test_json_round_trip_and_invalid_file_rejection(self):
+        scenario = build_scenario(
+            120,
+            80,
+            500,
+            (0, 0, 120, 80),
+            6,
+            4,
+            "1x",
+            42,
+            [],
+            [],
+            [Exit(57, 80, 63, 80)],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "scenario.json")
+            with open(path, "w", encoding="utf-8") as file:
+                json.dump(scenario, file)
+            with open(path, "r", encoding="utf-8") as file:
+                loaded = json.load(file)
+        self.assertEqual(validate_scenario(loaded)["random_seed"], 42)
+
+        unsupported = dict(scenario)
+        unsupported["format_version"] = 999
+        with self.assertRaises(ScenarioError):
+            validate_scenario(unsupported)
+
+        missing_exit_width = dict(scenario)
+        del missing_exit_width["exit_width_ft"]
+        with self.assertRaises(ScenarioError):
+            validate_scenario(missing_exit_width)
 
 
 if __name__ == "__main__":

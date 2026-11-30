@@ -1,11 +1,17 @@
 from __future__ import absolute_import
 
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 import math
 import time
+import json
 
 from evacuation import EvacuationSimulation, Layout, Exit, Rect, Wall
+from scenarios import (
+    ScenarioError,
+    build_scenario,
+    validate_scenario,
+)
 
 
 SAMPLE_SEED = 42
@@ -122,6 +128,12 @@ class StadiumEvacuationApp:
         )
         ttk.Button(actions, text="Clear layout", command=self.clear_layout).grid(
             row=2, column=0, columnspan=2, padx=2, pady=2, sticky="ew"
+        )
+        ttk.Button(actions, text="Save Scenario", command=self.save_scenario).grid(
+            row=3, column=0, padx=2, pady=2, sticky="ew"
+        )
+        ttk.Button(actions, text="Open Scenario", command=self.open_scenario).grid(
+            row=3, column=1, padx=2, pady=2, sticky="ew"
         )
 
         live = ttk.LabelFrame(controls, text="Live simulation")
@@ -256,6 +268,156 @@ class StadiumEvacuationApp:
             self.walls, self.obstacles, self.exits, self.starting_rect = data
         self.status_label.configure(text="Status: Undo complete")
         self.redraw_all()
+
+    def save_scenario(self) -> None:
+        try:
+            room_width = self._range_float(
+                self.width_var, 20.0, 300.0, "Room width (ft)"
+            )
+            room_height = self._range_float(
+                self.height_var, 20.0, 300.0, "Room height (ft)"
+            )
+            crowd_size_float = float(self.crowd_var.get())
+            if not math.isfinite(crowd_size_float) or not crowd_size_float.is_integer():
+                raise ScenarioError("Crowd size (people) must be an integer")
+            crowd_size = int(crowd_size_float)
+            if not 100 <= crowd_size <= 2000:
+                raise ScenarioError("Crowd size (people) must be from 100 to 2,000")
+            exit_width = self._range_float(
+                self.exit_width_var, 2.0, 20.0, "Exit width (ft)"
+            )
+            walking_speed = self._range_float(
+                self.speed_var, 1.0, 6.0, "Walking speed (ft/s)"
+            )
+            random_seed_float = float(self.seed_var.get())
+            if not math.isfinite(random_seed_float) or not random_seed_float.is_integer():
+                raise ScenarioError("Random seed must be an integer")
+            random_seed = int(random_seed_float)
+        except (ValueError, OverflowError, ScenarioError) as error:
+            messagebox.showerror("Invalid scenario", str(error))
+            return
+
+        data = build_scenario(
+            room_width,
+            room_height,
+            crowd_size,
+            self.starting_rect,
+            exit_width,
+            walking_speed,
+            self.animation_var.get(),
+            random_seed,
+            self.walls,
+            self.obstacles,
+            self.exits,
+        )
+        try:
+            data = validate_scenario(data)
+        except ScenarioError as error:
+            messagebox.showerror("Invalid scenario", str(error))
+            return
+        path = filedialog.asksaveasfilename(
+            title="Save Scenario",
+            defaultextension=".json",
+            filetypes=(("Scenario JSON", "*.json"), ("All files", "*.*")),
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as scenario_file:
+                json.dump(data, scenario_file, indent=2)
+        except (OSError, TypeError) as error:
+            messagebox.showerror(
+                "Could not save scenario",
+                f"Invalid or unreadable save path: {error}",
+            )
+            return
+        self.status_label.configure(text=f"Status: Scenario saved: {path}")
+
+    def open_scenario(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Open Scenario",
+            filetypes=(("Scenario JSON", "*.json"), ("All files", "*.*")),
+        )
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as scenario_file:
+                data = json.load(scenario_file)
+            scenario = validate_scenario(data)
+        except json.JSONDecodeError as error:
+            messagebox.showerror(
+                "Invalid scenario",
+                f"Could not read scenario JSON: {error}",
+            )
+            return
+        except (OSError, ScenarioError) as error:
+            messagebox.showerror("Invalid scenario", str(error))
+            return
+
+        room = scenario["room"]
+        crowd = scenario["crowd"]
+        starting = crowd["starting_area"]
+        if self.after_id is not None:
+            self.root.after_cancel(self.after_id)
+            self.after_id = None
+        self.running = False
+        self.paused = False
+        self.accumulator = 0.0
+        self.pause_button.configure(text="Pause")
+        self.width_var.set(str(room["width_ft"]))
+        self.height_var.set(str(room["height_ft"]))
+        self.crowd_var.set(str(crowd["size_people"]))
+        self.starting_rect = (
+            starting["x1_ft"],
+            starting["y1_ft"],
+            starting["x2_ft"],
+            starting["y2_ft"],
+        )
+        self.exit_width_var.set(str(scenario["exit_width_ft"]))
+        self.speed_var.set(str(scenario["walking_speed_ft_s"]))
+        self.animation_var.set(scenario["animation_speed"])
+        self.seed_var.set(str(scenario["random_seed"]))
+        self.walls = [
+            (wall["x1_ft"], wall["y1_ft"], wall["x2_ft"], wall["y2_ft"])
+            for wall in scenario["walls"]
+        ]
+        self.obstacles = [
+            (rect["x1_ft"], rect["y1_ft"], rect["x2_ft"], rect["y2_ft"])
+            for rect in scenario["obstacles"]
+        ]
+        self.exits = [
+            Exit(exit["x1_ft"], exit["y1_ft"], exit["x2_ft"], exit["y2_ft"])
+            for exit in scenario["exits"]
+        ]
+        self.undo_stack.clear()
+        self.simulation = None
+        self.elapsed_label.configure(text="Elapsed time: 0.0 s")
+        self.remaining_label.configure(
+            text=f"People remaining: {crowd['size_people']} people"
+        )
+        self.evacuated_label.configure(text="People evacuated: 0 people")
+        self.total_label.configure(text="Total: Not available")
+        self.time50_label.configure(text="50% evacuation: Not available")
+        self.time90_label.configure(text="90% evacuation: Not available")
+        self.status_label.configure(text=f"Status: Scenario opened: {path}")
+        self.redraw_all()
+
+    def _range_float(
+        self,
+        variable: tk.StringVar,
+        minimum: float,
+        maximum: float,
+        label: str,
+    ) -> float:
+        try:
+            value = float(variable.get())
+        except ValueError:
+            raise ScenarioError(f"{label} must be a number")
+        if not math.isfinite(value) or not minimum <= value <= maximum:
+            raise ScenarioError(
+                f"{label} must be from {minimum:g} to {maximum:g}"
+            )
+        return value
 
     def _room_width(self) -> float:
         try:
