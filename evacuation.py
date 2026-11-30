@@ -403,9 +403,35 @@ class EvacuationSimulation:
         nx = person.x + dx / target_distance * movement
         ny = person.y + dy / target_distance * movement
         if self._segment_intersects_blocker(person.x, person.y, nx, ny):
-            return
+            exit = self.layout.exits[person.exit_id]
+            direct_x = (exit.x1 + exit.x2) / 2.0
+            direct_y = (exit.y1 + exit.y2) / 2.0
+            direct_dx = direct_x - person.x
+            direct_dy = direct_y - person.y
+            direct_distance = math.hypot(direct_dx, direct_dy)
+            if direct_distance <= 1e-9:
+                return
+            direct_movement = min(speed * 0.1, direct_distance)
+            nx = person.x + direct_dx / direct_distance * direct_movement
+            ny = person.y + direct_dy / direct_distance * direct_movement
         if self._overlaps_person(nx, ny, person.id):
-            return
+            exit = self.layout.exits[person.exit_id]
+            direct_x = (exit.x1 + exit.x2) / 2.0
+            direct_y = (exit.y1 + exit.y2) / 2.0
+            direct_dx = direct_x - person.x
+            direct_dy = direct_y - person.y
+            direct_distance = math.hypot(direct_dx, direct_dy)
+            if direct_distance <= 1e-9:
+                return
+            direct_movement = min(speed * 0.1, direct_distance)
+            candidate_x = person.x + direct_dx / direct_distance * direct_movement
+            candidate_y = person.y + direct_dy / direct_distance * direct_movement
+            if self._segment_intersects_blocker(person.x, person.y, candidate_x, candidate_y):
+                return
+            if self._overlaps_person(candidate_x, candidate_y, person.id):
+                return
+            nx = candidate_x
+            ny = candidate_y
         person.x = nx
         person.y = ny
 

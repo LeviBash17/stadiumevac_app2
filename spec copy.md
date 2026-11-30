@@ -70,9 +70,9 @@ For each case, use the same room dimensions and exit placement as the 500-person
 
 | Case | Inputs | Expected value and check | Actual result |
 |---|---|---|---|
-| 1: 24 people, 6 ft exit | 120 ft × 80 ft room; 24 people; one 6 ft exit in the middle of one wall; starting area spread across the room; fixed seed 42 | Hand calculation: capacity is `24 × 6 = 144 people/min`, or 2.4 people/s. Ideal door-service time is `24 / 2.4 = 10 seconds`. The simulated total must be at least 10 seconds, with no unreachable people. | Fill in after running |
-| 2: 500 people, 6 ft exit | 120 ft × 80 ft room; 500 people; one 6 ft exit in the middle of one wall; starting area spread across the room; fixed seed 42 | Hand calculation: ideal door-service time is `500 / 2.4 = 208.33 seconds`. The simulated total must be at least 208.33 seconds, with no unreachable people. | Fill in after running |
-| 3: Proportionality check | Repeat Case 2 with a 12 ft exit; fixed seed 42 | Property check: doubling exit width doubles capacity from 144 to 288 people/min and halves ideal service time from 208.33 to 104.17 seconds. The simulated total must be at least 104.17 seconds, with no unreachable people. | Fill in after running |
+| 1: 24 people, 6 ft exit | 120 ft × 80 ft room; 24 people; one 6 ft exit in the middle of one wall; starting area spread across the room; fixed seed 42 | Hand calculation: capacity is `24 × 6 = 144 people/min`, or 2.4 people/s. Ideal door-service time is `24 / 2.4 = 10 seconds`. The simulated total must be at least 10 seconds, with no unreachable people. | Total: 25.0 s; 50%: 18.7 s; 90%: 24.36 s; unreachable: 0 people |
+| 2: 500 people, 6 ft exit | 120 ft × 80 ft room; 500 people; one 6 ft exit in the middle of one wall; starting area spread across the room; fixed seed 42 | Hand calculation: ideal door-service time is `500 / 2.4 = 208.33 seconds`. The simulated total must be at least 208.33 seconds, with no unreachable people. | Total: 208.4 s; 50%: 104.2 s; 90%: 187.6 s; unreachable: 0 people |
+| 3: Proportionality check | Repeat Case 2 with a 12 ft exit; fixed seed 42 | Property check: doubling exit width doubles capacity from 144 to 288 people/min and halves ideal service time from 208.33 to 104.17 seconds. The simulated total must be at least 104.17 seconds, with no unreachable people. | Total: 104.2 s; 50%: 52.1 s; 90%: 93.8 s; unreachable: 0 people |
 
 ## Out of scope
 
